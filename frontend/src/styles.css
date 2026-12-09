@@ -1,0 +1,85 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+/* Custom scrollbars matching DUET dark theme */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #25282c;
+}
+::-webkit-scrollbar-thumb {
+  background: #464a50;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #5a5f67;
+}
+
+/* OpenLayers map styles override */
+.ol-viewport {
+  background-color: #2b3035 !important;
+  font-family: inherit;
+}
+
+/* OpenLayers Zoom Controls (DUET Dark Theme) */
+.ol-zoom {
+  top: 0.75rem !important;
+  left: 0.75rem !important;
+  background: rgba(31, 33, 36, 0.85) !important;
+  border: 1px solid #363a40 !important;
+  border-radius: 6px !important;
+  padding: 2px !important;
+}
+
+.ol-zoom button {
+  background: #25282c !important;
+  color: #e2e8f0 !important;
+  border-radius: 4px !important;
+  margin: 1px !important;
+  font-size: 14px !important;
+  font-weight: 600 !important;
+  width: 26px !important;
+  height: 26px !important;
+}
+
+.ol-zoom button:hover {
+  background: #3b82f6 !important;
+  color: #ffffff !important;
+}
+
+/* OpenLayers Popup Overlay Container */
+.ol-popup-card {
+  position: absolute;
+  background: #ffffff;
+  padding: 10px 14px;
+  border-radius: 8px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
+  bottom: 12px;
+  left: -50px;
+  min-width: 200px;
+  pointer-events: auto;
+}
+
+.ol-popup-card:after {
+  top: 100%;
+  border: solid transparent;
+  content: " ";
+  height: 0;
+  width: 0;
+  position: absolute;
+  pointer-events: none;
+  border-top-color: #ffffff;
+  border-width: 10px;
+  left: 48px;
+  margin-left: -10px;
+}

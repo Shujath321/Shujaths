@@ -1,0 +1,9 @@
+FROM debian:12.12-slim@sha256:d5d3f9c23164ea16f31852f95bd5959aad1c5e854332fe00f7b3a20fcc9f635c
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates python3 gdal-bin postgresql-client-15 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY load_gpkg.py /opt/duet/load_gpkg.py
+USER 65534:65534
+ENTRYPOINT ["python3", "-B", "/opt/duet/load_gpkg.py"]

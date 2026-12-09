@@ -1,0 +1,32 @@
+# Node / Frontend dependencies & build output
+frontend/node_modules/
+frontend/.angular/
+frontend/dist/
+frontend/tmp/
+frontend/out-tsc/
+
+# Python / Backend virtual environments & compiled files
+backend/.venv/
+backend/.venv*/
+backend/__pycache__/
+**/__pycache__/
+*.py[cod]
+
+# Environment variables & secrets
+backend/.env
+frontend/.env
+*.env
+!.env.example
+
+# macOS metadata
+.DS_Store
+**/.DS_Store
+
+# Logs
+*.log
+
+# Local GeoPackage import checks
+/.github/workflows/gpkg-import.yml
+/backend/scripts/test_load_gpkg.py
+/backend/load_gpkg.py
+
