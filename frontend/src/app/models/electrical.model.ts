@@ -119,6 +119,105 @@ export interface SubstationComponentsResponse {
   components: SubstationComponentItem[];
 }
 
+// ---------------- Multi-Circuit Visualization ----------------
+
+export type InfrastructureType = 'OVERHEAD' | 'UNDERGROUND' | 'UNSPECIFIED';
+
+export interface CircuitSegment {
+  line_id: string;
+  name?: string;
+  circuit_id: string;
+  from_asset: string;
+  to_asset: string;
+  voltage_kv?: number;
+  phase?: string;
+  construction_type?: string;
+  infrastructure_type: InfrastructureType;
+  conductor?: string;
+  circuit_count: number;
+  length_m?: number;
+  status?: string;
+  connectivity_status: string;
+  supporting_structures: string[];
+  attributes: Record<string, any>;
+  geometry?: any; // GeoJSON LineString / MultiLineString
+}
+
+export interface CircuitSummary {
+  circuit_id: string;
+  feeder_id?: string;
+  name: string;
+  voltage_kv?: number;
+  phase?: string;
+  infrastructure_types: string[];
+  construction_types: string[];
+  conductors: string[];
+  max_parallel_circuits: number;
+  segment_count: number;
+  total_length_m: number;
+  status: string;
+  connectivity_status: string;
+  connectivity_reason?: string;
+  source_asset?: string;
+  stopped_at_open_switches: string[];
+  supporting_structures: string[];
+  display_order: number;
+  segments: CircuitSegment[];
+}
+
+export interface CircuitDetail extends CircuitSummary {
+  specifications: Record<string, any>;
+}
+
+export interface StructureSummary {
+  structure_id: string;
+  name?: string;
+  structure_type: string;
+  voltage_kv?: number;
+  status?: string;
+  declared_circuits?: number;
+  circuit_count: number;
+  circuit_ids: string[];
+  coordinates?: [number, number];
+}
+
+export interface CircuitListResponse {
+  substation_id: string;
+  total_circuits: number;
+  total_segments: number;
+  total_structures: number;
+  circuits: CircuitSummary[];
+  structures: StructureSummary[];
+  warnings: string[];
+}
+
+export interface JumperConnection {
+  jumper_id: string;
+  circuit_id: string;
+  circuit_run: number;
+  kind: 'THROUGH' | 'TERMINATION';
+  termination_side?: 'INCOMING' | 'OUTGOING';
+  from_line_id?: string;
+  to_line_id?: string;
+  from_asset?: string;
+  to_asset?: string;
+  status: 'CONNECTED' | 'DISCONNECTED' | 'UNVERIFIED';
+  derived: boolean;
+}
+
+export interface StructureCircuitsResponse {
+  structure: StructureSummary;
+  circuits: CircuitSummary[];
+  jumpers: JumperConnection[];
+  warnings: string[];
+}
+
+/** Emitted so a Pole Elevation View can open for a pole / tower and the circuits it carries. */
+export interface PoleElevationRequest {
+  structureId: string;
+  circuitIds: string[];
+}
+
 export interface NavItem {
   id: string;
   label: string;

@@ -13,8 +13,24 @@ from app.schemas.electrical import (
     SubstationComponentItem,
     SubstationComponentsResponse,
 )
+from app.schemas.circuit import (
+    CircuitSegment,
+    CircuitSummary,
+    CircuitDetailResponse,
+    CircuitListResponse,
+    StructureSummary,
+    JumperConnection,
+    StructureCircuitsResponse,
+)
 
 __all__ = [
+    "CircuitSegment",
+    "CircuitSummary",
+    "CircuitDetailResponse",
+    "CircuitListResponse",
+    "StructureSummary",
+    "JumperConnection",
+    "StructureCircuitsResponse",
     "HealthResponse",
     "DeviceResponse",
     "DeviceDetailResponse",

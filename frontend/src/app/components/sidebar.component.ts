@@ -1,4 +1,4 @@
-import { Component, EventEmitter, Output } from '@angular/core';
+import { Component, EventEmitter, Input, Output } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { NavItem } from '../models/electrical.model';
 import { NetworkService } from '../services/network.service';
@@ -59,13 +59,14 @@ import { NetworkService } from '../services/network.service';
 })
 export class SidebarComponent {
   @Output() tabChange = new EventEmitter<string>();
-  activeTab: string = 'network-analysis';
+  @Input() activeTab: string = 'network-analysis';
 
   navItems: NavItem[] = [
     { id: 'data-explorer', label: 'Data Explorer' },
     { id: 'agents', label: 'Agents' },
     { id: 'grid-operations', label: 'Grid Operations' },
     { id: 'network-analysis', label: 'Network Analysis' },
+    { id: 'multi-circuit', label: 'Multi-Circuit View' },
     { id: 'outages', label: 'Outages' },
     { id: 'anomalies', label: 'Energy and Service point Anomalies' },
     { id: 'bookmarks', label: 'Bookmarks' },

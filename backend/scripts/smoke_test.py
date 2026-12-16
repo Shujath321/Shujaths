@@ -105,6 +105,30 @@ check(f"Toggle {a.switch} (2nd) restores state", st2 == 200 and s2 is not None a
 st, _ = call("PATCH", "/api/v1/switches/NO-SUCH-SWITCH/toggle")
 check("Toggle unknown switch -> 404", st == 404, f"status={st}")
 
+# 4b. Multi-circuit visualization
+st, d = call("GET", "/api/v1/circuits")
+ok = st == 200 and isinstance(d, dict) and d.get("total_segments") == 58 and d.get("total_structures") == 11
+check("GET /circuits -> 58 sections / 11 structures", ok,
+      f"status={st}, sections={d.get('total_segments') if isinstance(d, dict) else None}, "
+      f"structures={d.get('total_structures') if isinstance(d, dict) else None}")
+circuits = d.get("circuits", []) if isinstance(d, dict) else []
+check("Every circuit section carries geometry and a connectivity status",
+      bool(circuits) and all(s.get("geometry") and s.get("connectivity_status")
+                             for c in circuits for s in c.get("segments", [])))
+if circuits:
+    cid = circuits[0]["circuit_id"]
+    st, c = call("GET", f"/api/v1/circuits/{cid}")
+    check(f"GET /circuits/{cid}", st == 200 and isinstance(c, dict) and "specifications" in c, f"status={st}")
+st, _ = call("GET", "/api/v1/circuits/NO-SUCH-CIRCUIT")
+check("GET /circuits/<unknown> -> 404", st == 404, f"status={st}")
+st, _ = call("GET", "/api/v1/circuits?infrastructure=bogus")
+check("GET /circuits?infrastructure=bogus -> 400", st == 400, f"status={st}")
+st, s = call("GET", "/api/v1/structures/SS01-P04/circuits")
+check("GET /structures/SS01-P04/circuits has a jumper", st == 200 and isinstance(s, dict) and len(s.get("jumpers", [])) >= 1,
+      f"status={st}")
+st, _ = call("GET", "/api/v1/structures/NO-SUCH-POLE/circuits")
+check("GET /structures/<unknown>/circuits -> 404", st == 404, f"status={st}")
+
 # 5. GeoServer (optional)
 if gs == "connected":
     check("GeoServer reachable (via /health)", True)

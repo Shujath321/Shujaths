@@ -7,7 +7,10 @@ import {
   Line,
   Substation,
   TraceResponse,
-  SubstationComponentsResponse
+  SubstationComponentsResponse,
+  CircuitListResponse,
+  CircuitDetail,
+  StructureCircuitsResponse
 } from '../models/electrical.model';
 
 @Injectable({
@@ -61,6 +64,26 @@ export class NetworkService {
       start_asset_id: startAssetId,
       direction: direction
     });
+  }
+
+  // 6. Multi-Circuit Visualization
+  getCircuits(
+    substationId: string = 'all',
+    infrastructure: string = 'all'
+  ): Observable<CircuitListResponse> {
+    return this.http.get<CircuitListResponse>(`${this.baseUrl}/circuits`, {
+      params: { substation_id: substationId, infrastructure }
+    });
+  }
+
+  getCircuit(circuitId: string): Observable<CircuitDetail> {
+    return this.http.get<CircuitDetail>(`${this.baseUrl}/circuits/${encodeURIComponent(circuitId)}`);
+  }
+
+  getStructureCircuits(structureId: string): Observable<StructureCircuitsResponse> {
+    return this.http.get<StructureCircuitsResponse>(
+      `${this.baseUrl}/structures/${encodeURIComponent(structureId)}/circuits`
+    );
   }
 
   openInQgis(source: 'auto' | 'postgres' | 'geoserver' = 'auto'): Observable<any> {

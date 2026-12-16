@@ -9,7 +9,7 @@ if backend_dir not in sys.path:
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
-from app.routes import health_router, network_router, gis_router, qgis_router
+from app.routes import health_router, network_router, gis_router, qgis_router, circuits_router
 
 app = FastAPI(
     title=settings.APP_NAME,
@@ -29,6 +29,7 @@ app.include_router(health_router)
 app.include_router(network_router)
 app.include_router(gis_router)
 app.include_router(qgis_router)
+app.include_router(circuits_router)
 
 
 if __name__ == "__main__":
