@@ -45,6 +45,23 @@ flowchart LR
 - `direction` is `downstream` (default), `upstream` or `both`.
 - Assets in `air cb`, `Switch` and `load breaker Switch` whose status is `OPEN`, `TRIPPED` or `OFF` are treated as open switches. The search stops there and lists them in `stopped_at_open_switches`. The start asset itself is never treated as a stop.
 
+### Multi-circuit visualization (how it works)
+The **Multi-Circuit View** tab shows every circuit on poles, towers and underground routes (spec section 3.12). There is no circuit or jumper table, so both are derived from the line and pole layers:
+
+- **Circuit** = feeder plus voltage level, named `<feeder_id>@<kV>kV` (for example `SS01-FDR-11KV-IN@11kV`). A section with no `feeder_id` takes the feeder of its neighbours when they all agree at the same voltage; otherwise it falls under `UNASSIGNED`. A data note in the UI reports how many were inferred.
+- **Parallel runs:** `no_of_circuits` on a section is the number of parallel runs on that route. They are drawn side by side.
+- **Connectivity:** traced from the source node over `from_asset` -> `to_asset`, using the same open-switch rule as the network trace. Each section is `ENERGIZED`, `DE-ENERGIZED`, `OUT OF SERVICE` or `UNVERIFIED`, and a circuit can be `PARTIALLY ENERGIZED`.
+- **Jumpers** at a pole are derived from the sections that meet there: an incoming and an outgoing section form a `THROUGH` jumper, a single section ending at the pole is a `TERMINATION` (with side `INCOMING` or `OUTGOING`).
+- **Pole Elevation View:** the pole panel has an **Open Pole Elevation View** button. The view itself is still a placeholder; the button passes it the pole id and its circuit ids.
+
+| Endpoint | Returns |
+|---|---|
+| `GET /api/v1/circuits?substation_id=all&infrastructure=all` | all circuits with geometry, specs, status and connectivity, plus the structures. `infrastructure` is `all`, `overhead`, `underground` or `unspecified` |
+| `GET /api/v1/circuits/{circuit_id}` | one circuit with an aggregated `specifications` block |
+| `GET /api/v1/structures/{structure_id}/circuits` | the circuits and jumpers at one pole or tower |
+
+This needs `DB_SCHEMA=electrical_final`. Map styling: colour = circuit, solid line = overhead, dashed = underground, dotted = unspecified, red dashed = out of service, faded = de-energized. Role-based permissions are not implemented because the backend has no authentication.
+
 ### Switch toggle
 `PATCH /api/v1/switches/{switch_id}/toggle` looks up the asset by `asset_id` in `air cb`, `breaker`, `Switch`, `load breaker Switch` and `fuse`, flips its status between `CLOSED` and `OPEN`, and saves it with an `UPDATE`. It then tries to invalidate the GeoServer tile cache for that layer. If GeoServer is not running, this is skipped and the toggle still succeeds. **Toggling changes the database**, so toggle again to restore the original state.
 
@@ -253,6 +270,9 @@ It prints `PASS`/`FAIL` per check and a final `N/N checks passed`. Expected valu
 | `GET /api/v1/substations/SS01/components` | 120 items (`/components/fuse` returns 3) |
 | `POST /api/v1/network/trace` with `{"start_asset_id":"SS01-TR01","direction":"downstream"}` | 15 lines traced, 16 devices energized |
 | `PATCH /api/v1/switches/SS01-NEP-IC1/toggle` | flips `CLOSED`/`OPEN`; while open, a downstream trace stops at it; the test toggles it back |
+| `GET /api/v1/circuits` | 58 sections, 11 structures (`/circuits/<unknown>` and `/structures/<unknown>/circuits` return 404; `?infrastructure=bogus` returns 400) |
+
+To test the circuit logic without PostgreSQL, run `python scripts\circuit_offline_test.py` from `backend/`. It runs the real API code against `SS1_final.gpkg`.
 
 GeoServer and the frontend are reported as `INFO` (not failures) when they are not running. To point the test at other addresses: `python scripts\smoke_test.py --api http://127.0.0.1:8000 --frontend http://localhost:4200`.
 
