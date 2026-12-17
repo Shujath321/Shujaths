@@ -8,7 +8,7 @@ import { CircuitSegment, StructureSummary } from '../models/electrical.model';
  *  - colour  -> the circuit itself (one palette entry per circuit, stable via display_order)
  *  - dash    -> infrastructure: solid = overhead, long dash = underground, dots = unspecified
  *  - width   -> voltage class (HV thicker than LV)
- *  - offset  -> parallel runs (no_of_circuits > 1) are drawn side by side, in lighter tints
+ *  - offset  -> circuits sharing the same section are drawn side by side
  *  - overlay -> connectivity: de-energized sections fade and get an amber stitch, out-of-service
  *               sections turn red, unverified sections get a grey stitch
  */
@@ -18,8 +18,8 @@ export const CIRCUIT_PALETTE = [
   '#fb7185', '#2dd4bf', '#818cf8', '#fb923c', '#a3e635', '#22d3ee',
 ];
 
-/** Distance between parallel runs of the same section, in EPSG:3857 map units (~metres). */
-export const PARALLEL_RUN_SPACING = 10;
+/** Gap between circuits that share a section, in EPSG:3857 map units (~metres). */
+export const PARALLEL_RUN_SPACING = 4;
 
 export type Emphasis = 'normal' | 'selected' | 'dimmed';
 
@@ -141,9 +141,24 @@ export function offsetCoords(coords: number[][], distance: number): number[][] {
   });
 }
 
-/** Perpendicular offset of run `run` (1-based) out of `count` parallel runs, centred on the route. */
-export function runOffset(run: number, count: number): number {
-  return (run - (count + 1) / 2) * PARALLEL_RUN_SPACING;
+/** Total length of a polyline in map units. */
+export function polylineLength(coords: number[][]): number {
+  let len = 0;
+  for (let i = 1; i < coords.length; i++) {
+    len += Math.hypot(coords[i][0] - coords[i - 1][0], coords[i][1] - coords[i - 1][1]);
+  }
+  return len;
+}
+
+/**
+ * Sideways offset of lane `lane` (0-based) out of `count` circuits sharing one section, centred
+ * on the route. The gap shrinks on short sections so the lanes never fan out wider than the
+ * section is long.
+ */
+export function laneOffset(lane: number, count: number, sectionLength: number): number {
+  if (count <= 1) return 0;
+  const spacing = Math.min(PARALLEL_RUN_SPACING, (0.4 * sectionLength) / (count - 1));
+  return (lane - (count - 1) / 2) * spacing;
 }
 
 export function connectivityBadgeClass(status: string | undefined): string {

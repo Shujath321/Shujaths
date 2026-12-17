@@ -7,7 +7,10 @@ class CircuitSegment(BaseModel):
 
     line_id: str
     name: Optional[str] = None
-    circuit_id: str
+    circuit_id: str  # the circuit this copy of the section is listed under
+    circuit_run: int = 1  # which parallel run of that circuit this is
+    circuits: List[str] = []  # every circuit that passes through this section (shared infrastructure)
+    feeder_id: Optional[str] = None
     from_asset: str
     to_asset: str
     voltage_kv: Optional[float] = None
@@ -30,7 +33,8 @@ class CircuitSummary(BaseModel):
     circuit_id: str
     feeder_id: Optional[str] = None
     name: str
-    voltage_kv: Optional[float] = None
+    voltage_kv: Optional[float] = None  # set only when the whole circuit is at one voltage
+    voltage_levels_kv: List[float] = []
     phase: Optional[str] = None
     infrastructure_types: List[str] = []
     construction_types: List[str] = []
@@ -41,7 +45,12 @@ class CircuitSummary(BaseModel):
     status: str = "UNKNOWN"  # worst line status in the circuit
     connectivity_status: str = "UNVERIFIED"
     connectivity_reason: Optional[str] = None
-    source_asset: Optional[str] = None
+    source_asset: Optional[str] = None  # endpoint the circuit starts at
+    end_asset: Optional[str] = None  # endpoint the circuit ends at (a busbar / board group or a pole)
+    circuit_run: int = 1  # parallel run number when the route has parallel cables
+    via: Optional[str] = None  # what tells this route apart from another with the same endpoints
+    path_assets: List[str] = []  # every node from source to end, in order
+    member_assets: List[str] = []  # outgoing feeders served by the end group
     stopped_at_open_switches: List[str] = []
     supporting_structures: List[str] = []
     display_order: int = 0  # stable index the UI uses to pick a distinct colour

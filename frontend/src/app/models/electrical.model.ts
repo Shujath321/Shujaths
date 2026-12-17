@@ -126,7 +126,10 @@ export type InfrastructureType = 'OVERHEAD' | 'UNDERGROUND' | 'UNSPECIFIED';
 export interface CircuitSegment {
   line_id: string;
   name?: string;
-  circuit_id: string;
+  circuit_id: string;      // the circuit this copy of the section is listed under
+  circuit_run: number;
+  circuits: string[];      // every circuit passing through this section (shared infrastructure)
+  feeder_id?: string;
   from_asset: string;
   to_asset: string;
   voltage_kv?: number;
@@ -148,6 +151,7 @@ export interface CircuitSummary {
   feeder_id?: string;
   name: string;
   voltage_kv?: number;
+  voltage_levels_kv: number[];
   phase?: string;
   infrastructure_types: string[];
   construction_types: string[];
@@ -159,6 +163,11 @@ export interface CircuitSummary {
   connectivity_status: string;
   connectivity_reason?: string;
   source_asset?: string;
+  end_asset?: string;
+  circuit_run: number;
+  via?: string;
+  path_assets: string[];
+  member_assets: string[];
   stopped_at_open_switches: string[];
   supporting_structures: string[];
   display_order: number;

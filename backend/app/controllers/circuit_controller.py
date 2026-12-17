@@ -192,7 +192,7 @@ def get_circuits(
     return CircuitListResponse(
         substation_id=substation_id,
         total_circuits=len(circuits),
-        total_segments=sum(c.segment_count for c in circuits),
+        total_segments=len({s.line_id for c in circuits for s in c.segments}),  # a shared section counts once
         total_structures=len(model["structures"]),
         circuits=circuits,
         structures=model["structures"],

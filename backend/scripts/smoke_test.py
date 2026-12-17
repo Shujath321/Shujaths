@@ -11,6 +11,7 @@ import argparse
 import json
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 ap = argparse.ArgumentParser()
@@ -107,9 +108,11 @@ check("Toggle unknown switch -> 404", st == 404, f"status={st}")
 
 # 4b. Multi-circuit visualization
 st, d = call("GET", "/api/v1/circuits")
-ok = st == 200 and isinstance(d, dict) and d.get("total_segments") == 58 and d.get("total_structures") == 11
-check("GET /circuits -> 58 sections / 11 structures", ok,
-      f"status={st}, sections={d.get('total_segments') if isinstance(d, dict) else None}, "
+ok = (st == 200 and isinstance(d, dict) and d.get("total_circuits") == 11
+      and d.get("total_segments") == 58 and d.get("total_structures") == 11)
+check("GET /circuits -> 11 circuits over 58 sections / 11 structures", ok,
+      f"status={st}, circuits={d.get('total_circuits') if isinstance(d, dict) else None}, "
+      f"sections={d.get('total_segments') if isinstance(d, dict) else None}, "
       f"structures={d.get('total_structures') if isinstance(d, dict) else None}")
 circuits = d.get("circuits", []) if isinstance(d, dict) else []
 check("Every circuit section carries geometry and a connectivity status",
@@ -117,7 +120,7 @@ check("Every circuit section carries geometry and a connectivity status",
                              for c in circuits for s in c.get("segments", [])))
 if circuits:
     cid = circuits[0]["circuit_id"]
-    st, c = call("GET", f"/api/v1/circuits/{cid}")
+    st, c = call("GET", "/api/v1/circuits/" + urllib.parse.quote(cid, safe=""))  # ids contain '>' and '|'
     check(f"GET /circuits/{cid}", st == 200 and isinstance(c, dict) and "specifications" in c, f"status={st}")
 st, _ = call("GET", "/api/v1/circuits/NO-SUCH-CIRCUIT")
 check("GET /circuits/<unknown> -> 404", st == 404, f"status={st}")

@@ -1,15 +1,25 @@
 """Pure circuit-model logic for Multi-Circuit Visualization (no database access).
 
-The database has no circuit or jumper tables, so circuits are derived from the
-'distribution line' and 'pole' layers:
+A circuit is a complete path that carries power from one endpoint to another. The database
+has no circuit or jumper tables, so circuits are derived from the 'distribution line' and
+'pole' layers by walking the network:
 
-* A circuit is the set of line sections that share a ``feeder_id`` and a voltage level
-  (``<feeder_id>@<kV>kV``). Sections with no feeder inherit it from their neighbours when
-  every neighbour at the same voltage agrees; otherwise they stay ``UNASSIGNED``.
-* ``no_of_circuits`` on a section means that many parallel runs share the same route.
+* A path starts at a *source* (a node nothing feeds) and ends at an *end point*:
+    - an outgoing group: a busbar / board that feeds two or more terminating outgoing
+      feeders (for example LV01A -> the fused outgoing units). The group's outgoing
+      feeders are listed as members of the circuit, and
+    - a single dead-end node (for example the last pole of a pole line).
+  A group that also feeds a longer run (a pole line) ends one circuit *and* the run continues
+  as further circuits.
+* Circuits that pass through the same line section or pole *share* that infrastructure.
+* ``no_of_circuits`` on a section means parallel cables. Every path through such a section
+  becomes that many circuits (runs). A run uses run ``min(r, n)`` of each section, so a
+  single-cable section is shared by all runs.
 * Connectivity comes from a breadth-first trace from the source node(s) over
   ``from_asset`` -> ``to_asset``, stopping at open switches (same rule as /network/trace).
-* Jumpers at a pole are derived from the sections that meet at the pole.
+* Jumpers at a pole are derived from each circuit passing through it: a circuit that
+  continues through the pole has a THROUGH jumper, one that starts or ends at the pole has a
+  TERMINATION.
 
 Everything here works on plain dicts so it can be unit-tested without PostGIS.
 """
@@ -31,6 +41,9 @@ OUT_OF_SERVICE_STATUSES = {
     "OFF", "FAULTY", "FAILED", "UNDER MAINTENANCE",
 }
 
+MAX_PATHS = 2000  # guard against a heavily meshed network exploding the enumeration
+UNASSIGNED = "UNASSIGNED"
+
 _POLE_TAIL = re.compile(r"-P[O0]?(\d+)$")
 
 
@@ -48,12 +61,6 @@ def norm_id(value: Any) -> str:
 
 def _line_key(value: Any) -> str:
     return str(value or "").strip().upper()
-
-
-def fmt_kv(v: Optional[float]) -> str:
-    if v is None:
-        return "?"
-    return f"{v:g}"
 
 
 def classify_infrastructure(construction_type: Optional[str]) -> str:
@@ -86,34 +93,87 @@ def _reach(adj: Dict[str, List[Tuple[str, str]]], roots: Set[str], blocked: Set[
     return lines
 
 
-def _infer_missing_feeders(lines: List[Dict[str, Any]]) -> int:
-    """Give feeder-less sections the feeder of their neighbours when all neighbours agree."""
-    by_node: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+# ---------------------------------------------------------------------------------------
+# Path enumeration
+# ---------------------------------------------------------------------------------------
+
+def _find_paths(lines: List[Dict[str, Any]], warnings: List[str]) -> Dict[str, Any]:
+    """Enumerate every source -> end point path of the network (on normalised node ids)."""
+    out: Dict[str, List[Tuple[str, str]]] = defaultdict(list)
+    inn: Dict[str, List[Tuple[str, str]]] = defaultdict(list)
     for ln in lines:
-        by_node[norm_id(ln["from_asset"])].append(ln)
-        by_node[norm_id(ln["to_asset"])].append(ln)
+        key = _line_key(ln["line_id"])
+        u, v = norm_id(ln["from_asset"]), norm_id(ln["to_asset"])
+        out[u].append((key, v))
+        inn[v].append((key, u))
 
-    inferred = 0
-    changed = True
-    while changed:
-        changed = False
-        for ln in lines:
-            if ln.get("feeder_id"):
-                continue
-            feeders = set()
-            for node in (norm_id(ln["from_asset"]), norm_id(ln["to_asset"])):
-                for other in by_node[node]:
-                    if other is ln or not other.get("feeder_id"):
-                        continue
-                    if other.get("voltage_kv") == ln.get("voltage_kv"):
-                        feeders.add(other["feeder_id"])
-            if len(feeders) == 1:
-                ln["feeder_id"] = feeders.pop()
-                ln["feeder_inferred"] = True
-                inferred += 1
-                changed = True
-    return inferred
+    nodes = set(out) | set(inn)
+    roots = sorted(n for n in nodes if n not in inn)
+    leaves = {n for n in nodes if n not in out}
 
+    leaf_children: Dict[str, Set[str]] = defaultdict(set)
+    for n in leaves:
+        for _, parent in inn[n]:
+            leaf_children[parent].add(n)
+    groups = {p for p, kids in leaf_children.items() if len(kids) >= 2}
+    terminals = set(groups) | {n for n in leaves if not any(p in groups for _, p in inn[n])}
+
+    paths: List[Dict[str, Any]] = []
+
+    def walk(node: str, path_lines: List[str], path_nodes: List[str]) -> None:
+        if len(paths) >= MAX_PATHS:
+            return
+        if node in terminals and path_lines:
+            members: List[str] = []
+            member_lines: List[str] = []
+            if node in groups:
+                for key, nxt in out.get(node, []):
+                    if nxt in leaves:
+                        members.append(nxt)
+                        member_lines.append(key)
+            paths.append({
+                "lines": list(path_lines),
+                "nodes": list(path_nodes),
+                "members": sorted(members),
+                "member_lines": member_lines,
+            })
+        for key, nxt in out.get(node, []):
+            if node in groups and nxt in leaves:
+                continue  # group member: belongs to the group's circuit, not a path of its own
+            if nxt in path_nodes:
+                continue  # loop guard
+            walk(nxt, path_lines + [key], path_nodes + [nxt])
+
+    for root in roots:
+        walk(root, [], [root])
+
+    if len(paths) >= MAX_PATHS:
+        warnings.append(
+            f"The network has more than {MAX_PATHS} source-to-end paths; only the first "
+            f"{MAX_PATHS} are shown."
+        )
+    if not roots:
+        warnings.append("No source node was found (the network has no unfed start point).")
+    elif len(roots) > 1:
+        warnings.append(
+            "Several source nodes were found (" + ", ".join(roots) + "); every one is "
+            "treated as energized. Unmatched endpoint ids in the data can create extra roots."
+        )
+    return {"paths": paths, "roots": roots, "groups": groups}
+
+
+def _via_label(path: Dict[str, Any], siblings: List[Dict[str, Any]]) -> Optional[str]:
+    """First node where this path differs from the other paths with the same endpoints."""
+    shortest = min(len(p["nodes"]) for p in siblings)
+    for i in range(1, shortest):
+        if len({p["nodes"][i] for p in siblings}) > 1:
+            return path["nodes"][i]
+    return None
+
+
+# ---------------------------------------------------------------------------------------
+# Summaries
+# ---------------------------------------------------------------------------------------
 
 def _summarise_status(segs: List[CircuitSegment]) -> str:
     oos = sum(1 for s in segs if is_out_of_service(s.status))
@@ -146,11 +206,11 @@ def _summarise_connectivity(segs: List[CircuitSegment]) -> Tuple[str, str]:
     return "UNVERIFIED", reason
 
 
-def _build_summary(circuit_id: str, segs: List[CircuitSegment], open_switch_nodes: Dict[str, str],
-                   order: int) -> CircuitSummary:
-    feeder, _, _ = circuit_id.partition("@")
-    voltages = {s.voltage_kv for s in segs if s.voltage_kv is not None}
+def _build_summary(meta: Dict[str, Any], segs: List[CircuitSegment],
+                   open_switch_nodes: Dict[str, str], order: int) -> CircuitSummary:
+    voltages = sorted({s.voltage_kv for s in segs if s.voltage_kv is not None})
     phases = sorted({s.phase for s in segs if s.phase})
+    feeders = sorted({s.feeder_id for s in segs if s.feeder_id})
     connectivity, reason = _summarise_connectivity(segs)
 
     stopped: Set[str] = set()
@@ -162,10 +222,11 @@ def _build_summary(circuit_id: str, segs: List[CircuitSegment], open_switch_node
 
     structures = sorted({p for s in segs for p in s.supporting_structures})
     return CircuitSummary(
-        circuit_id=circuit_id,
-        feeder_id=None if feeder == "UNASSIGNED" else feeder,
-        name=circuit_id,
-        voltage_kv=next(iter(voltages)) if len(voltages) == 1 else None,
+        circuit_id=meta["id"],
+        feeder_id=feeders[0] if len(feeders) == 1 else None,
+        name=meta["name"],
+        voltage_kv=voltages[0] if len(voltages) == 1 else None,
+        voltage_levels_kv=voltages,
         phase=phases[0] if len(phases) == 1 else (" / ".join(phases) or None),
         infrastructure_types=sorted({s.infrastructure_type for s in segs}),
         construction_types=sorted({s.construction_type for s in segs if s.construction_type}),
@@ -176,13 +237,22 @@ def _build_summary(circuit_id: str, segs: List[CircuitSegment], open_switch_node
         status=_summarise_status(segs),
         connectivity_status=connectivity,
         connectivity_reason=reason,
-        source_asset=None,
+        source_asset=meta["source"],
+        end_asset=meta["end"],
+        circuit_run=meta["run"],
+        via=meta["via"],
+        path_assets=meta["nodes"],
+        member_assets=meta["members"],
         stopped_at_open_switches=sorted(stopped),
         supporting_structures=structures,
         display_order=order,
         segments=segs,
     )
 
+
+# ---------------------------------------------------------------------------------------
+# Model
+# ---------------------------------------------------------------------------------------
 
 def build_circuit_model(
     lines: List[Dict[str, Any]],
@@ -198,14 +268,6 @@ def build_circuit_model(
     ``open_switches`` are asset ids whose status is OPEN / TRIPPED / OFF.
     """
     warnings: List[str] = []
-    lines = [dict(ln) for ln in lines]  # inference below mutates the dicts
-    inferred = _infer_missing_feeders(lines)
-    if inferred:
-        warnings.append(
-            f"{inferred} line section(s) have no feeder_id; the feeder was inferred from "
-            "neighbouring sections at the same voltage."
-        )
-
     open_nodes = {norm_id(s): s for s in open_switches}
 
     # ---- connectivity -------------------------------------------------------------------
@@ -222,24 +284,70 @@ def build_circuit_model(
         from_nodes.add(u)
         to_nodes.add(v)
 
-    roots = {n for n in from_nodes if n not in to_nodes}
-    if len(roots) > 1:
-        warnings.append(
-            "Several source nodes were found (" + ", ".join(sorted(roots)) + "); every one is "
-            "treated as energized. Unmatched endpoint ids in the data can create extra roots."
-        )
-    energized = _reach(adj_active, roots, set(open_nodes))
-    potential = _reach(adj_all, roots, set())
+    conn_roots = {n for n in from_nodes if n not in to_nodes}
+    energized = _reach(adj_active, conn_roots, set(open_nodes))
+    potential = _reach(adj_all, conn_roots, set())
 
-    # ---- structures: which sections attach where ----------------------------------------
+    # ---- circuits: source -> end point paths -----------------------------------------------
+    found = _find_paths(lines, warnings)
+    count_of = {_line_key(ln["line_id"]): max(1, int(ln.get("no_of_circuits") or 1)) for ln in lines}
+
+    by_ends: Dict[Tuple[str, str], List[Dict[str, Any]]] = defaultdict(list)
+    for path in found["paths"]:
+        by_ends[(path["nodes"][0], path["nodes"][-1])].append(path)
+
+    circuits: List[Dict[str, Any]] = []
+    for (src, end), plist in sorted(by_ends.items()):
+        plist.sort(key=lambda p: p["lines"])
+        for pi, path in enumerate(plist, 1):
+            via = _via_label(path, plist) if len(plist) > 1 else None
+            runs = max(count_of[k] for k in path["lines"])
+            for r in range(1, runs + 1):
+                cid = f"{src}>{end}"
+                if len(plist) > 1:
+                    cid += f"|p{pi}"
+                if runs > 1:
+                    cid += f"|r{r}"
+                name = f"{src} → {end}"
+                if via:
+                    name += f" via {via}"
+                if runs > 1:
+                    name += f" (run {r})"
+                circuits.append({
+                    "id": cid, "name": name, "source": src, "end": end, "run": r, "via": via,
+                    "nodes": path["nodes"], "path_lines": path["lines"],
+                    "lines": path["lines"] + path["member_lines"],
+                    "members": path["members"],
+                })
+
+    covered = {k for c in circuits for k in c["lines"]}
+    leftover = [_line_key(ln["line_id"]) for ln in lines if _line_key(ln["line_id"]) not in covered]
+    if leftover:
+        warnings.append(
+            f"{len(leftover)} line section(s) are not on any source-to-end path "
+            f"({', '.join(leftover[:5])}{'…' if len(leftover) > 5 else ''}); they are listed "
+            f"under {UNASSIGNED}."
+        )
+        circuits.append({
+            "id": UNASSIGNED, "name": "Sections not on any source-to-end path", "source": None,
+            "end": None, "run": 1, "via": None, "nodes": [], "path_lines": [],
+            "lines": leftover, "members": [],
+        })
+
+    circuits_by_line: Dict[str, List[str]] = defaultdict(list)
+    for c in circuits:
+        for k in c["lines"]:
+            circuits_by_line[k].append(c["id"])
+
+    # ---- structures: which sections attach where -----------------------------------------
     attach: Dict[str, Dict[str, List[str]]] = defaultdict(lambda: {"in": [], "out": []})
     for ln in lines:
         key = _line_key(ln["line_id"])
         attach[norm_id(ln["from_asset"])]["out"].append(key)
         attach[norm_id(ln["to_asset"])]["in"].append(key)
 
-    pole_lines: Dict[str, Dict[str, List[str]]] = {}
     known_line_keys = {_line_key(ln["line_id"]) for ln in lines}
+    pole_lines: Dict[str, Dict[str, List[str]]] = {}
     for p in poles:
         pid = norm_id(p["structure_id"])
         att = {"in": list(attach[pid]["in"]), "out": list(attach[pid]["out"])}
@@ -251,15 +359,13 @@ def build_circuit_model(
         pole_lines[pid] = att
 
     pole_ids_by_line: Dict[str, List[str]] = defaultdict(list)
-    pole_display: Dict[str, str] = {}
     for p in poles:
         pid = norm_id(p["structure_id"])
-        pole_display[pid] = p["structure_id"]
         for key in pole_lines[pid]["in"] + pole_lines[pid]["out"]:
             pole_ids_by_line[key].append(p["structure_id"])
 
-    # ---- segments ------------------------------------------------------------------------
-    segments: List[CircuitSegment] = []
+    # ---- segments (one per physical section) ---------------------------------------------
+    base_segments: Dict[str, CircuitSegment] = {}
     for ln in lines:
         key = _line_key(ln["line_id"])
         if is_out_of_service(ln.get("status")):
@@ -270,80 +376,90 @@ def build_circuit_model(
             conn = "DE-ENERGIZED"
         else:
             conn = "UNVERIFIED"
-
-        v = ln.get("voltage_kv")
-        circuit_id = f"{ln.get('feeder_id') or 'UNASSIGNED'}@{fmt_kv(v)}kV"
-        attrs = dict(ln.get("attributes") or {})
-        if ln.get("feeder_inferred"):
-            attrs["feeder_inferred"] = True
-        segments.append(CircuitSegment(
+        base_segments[key] = CircuitSegment(
             line_id=str(ln["line_id"]),
             name=ln.get("name"),
-            circuit_id=circuit_id,
+            circuit_id="",
+            feeder_id=ln.get("feeder_id"),
             from_asset=str(ln["from_asset"]),
             to_asset=str(ln["to_asset"]),
-            voltage_kv=v,
+            voltage_kv=ln.get("voltage_kv"),
             phase=ln.get("phase"),
             construction_type=ln.get("construction_type"),
             infrastructure_type=classify_infrastructure(ln.get("construction_type")),
             conductor=ln.get("conductor"),
-            circuit_count=max(1, int(ln.get("no_of_circuits") or 1)),
+            circuit_count=count_of[key],
             length_m=ln.get("length_m"),
             status=ln.get("status"),
             connectivity_status=conn,
             supporting_structures=sorted(set(pole_ids_by_line.get(key, []))),
-            attributes=attrs,
+            attributes=dict(ln.get("attributes") or {}),
             geometry=ln.get("geometry"),
-        ))
+        )
 
-    seg_by_key = {_line_key(s.line_id): s for s in segments}
     seg_substation = {_line_key(ln["line_id"]): ln.get("substation") for ln in lines}
 
-    # ---- structures + jumpers ------------------------------------------------------------
+    grouped: Dict[str, List[CircuitSegment]] = {}
+    meta: Dict[str, Dict[str, Any]] = {}
+    for c in circuits:
+        meta[c["id"]] = c
+        grouped[c["id"]] = [
+            base_segments[k].model_copy(update={
+                "circuit_id": c["id"],
+                "circuit_run": c["run"],
+                "circuits": circuits_by_line[k],
+            })
+            for k in c["lines"]
+        ]
+    ordered_ids = sorted(grouped, key=lambda cid: (cid == UNASSIGNED, cid))
+
+    # ---- jumpers and structure summaries, derived from the circuits through each pole ----------
+    node_index = {c["id"]: {n: i for i, n in enumerate(c["nodes"])} for c in circuits}
     structures: List[StructureSummary] = []
     jumpers: Dict[str, List[JumperConnection]] = {}
+
+    def jumper_status(segs: List[CircuitSegment]) -> str:
+        if all(s.connectivity_status == "ENERGIZED" for s in segs):
+            return "CONNECTED"
+        if any(s.connectivity_status in ("DE-ENERGIZED", "OUT OF SERVICE") for s in segs):
+            return "DISCONNECTED"
+        return "UNVERIFIED"
+
     for p in poles:
         pid = norm_id(p["structure_id"])
-        att = pole_lines[pid]
-        runs: Dict[Tuple[str, int], Dict[str, List[CircuitSegment]]] = defaultdict(
-            lambda: {"in": [], "out": []})
-        for side in ("in", "out"):
-            for key in att[side]:
-                seg = seg_by_key[key]
-                for k in range(1, seg.circuit_count + 1):
-                    runs[(seg.circuit_id, k)][side].append(seg)
-
-        run_ids = []
+        src_key, tgt_key = _line_key(p.get("source_line_id")), _line_key(p.get("target_line_id"))
         pole_jumpers: List[JumperConnection] = []
-        for (cid, k), sides in sorted(runs.items()):
-            multi = any(s.circuit_count > 1 for s in sides["in"] + sides["out"])
-            run_ids.append(f"{cid}#{k}" if multi else cid)
-            if sides["in"] and sides["out"]:
-                pairs = [(a, b, "THROUGH", None) for a in sides["in"] for b in sides["out"]]
-            else:
-                pairs = ([(s, None, "TERMINATION", "INCOMING") for s in sides["in"]]
-                         + [(s, None, "TERMINATION", "OUTGOING") for s in sides["out"]])
-            for a, b, kind, side in pairs:
-                segs_in_jumper = [a] + ([b] if b else [])
-                if all(s.connectivity_status == "ENERGIZED" for s in segs_in_jumper):
-                    status = "CONNECTED"
-                elif any(s.connectivity_status in ("DE-ENERGIZED", "OUT OF SERVICE")
-                         for s in segs_in_jumper):
-                    status = "DISCONNECTED"
-                else:
-                    status = "UNVERIFIED"
-                pole_jumpers.append(JumperConnection(
-                    jumper_id=f"JMP-{p['structure_id']}-{len(pole_jumpers) + 1:02d}",
-                    circuit_id=cid,
-                    circuit_run=k,
-                    kind=kind,
-                    termination_side=side,
-                    from_line_id=a.line_id,
-                    to_line_id=b.line_id if b else None,
-                    from_asset=a.from_asset,
-                    to_asset=(b.to_asset if b else a.to_asset),
-                    status=status,
-                ))
+        through: List[str] = []
+        for cid in ordered_ids:
+            c = meta[cid]
+            if cid == UNASSIGNED:
+                continue
+            idx = node_index[cid].get(pid)
+            if idx is not None:
+                prev_key = c["path_lines"][idx - 1] if idx > 0 else None
+                next_key = c["path_lines"][idx] if idx < len(c["path_lines"]) else None
+            else:  # pole not a node of this path: fall back to the lines the pole record links to
+                prev_key = src_key if src_key in c["path_lines"] else None
+                next_key = tgt_key if tgt_key in c["path_lines"] else None
+                if prev_key is None and next_key is None:
+                    continue
+            through.append(cid)
+            a_key, b_key = (prev_key, next_key) if prev_key else (next_key, None)
+            a = base_segments[a_key]
+            b = base_segments[b_key] if (prev_key and next_key) else None
+            side = None if b else ("INCOMING" if prev_key else "OUTGOING")
+            pole_jumpers.append(JumperConnection(
+                jumper_id=f"JMP-{p['structure_id']}-{len(pole_jumpers) + 1:02d}",
+                circuit_id=cid,
+                circuit_run=c["run"],
+                kind="THROUGH" if b else "TERMINATION",
+                termination_side=side,
+                from_line_id=a.line_id,
+                to_line_id=b.line_id if b else None,
+                from_asset=a.from_asset,
+                to_asset=(b.to_asset if b else a.to_asset),
+                status=jumper_status([a] + ([b] if b else [])),
+            ))
         jumpers[pid] = pole_jumpers
 
         declared = p.get("declared_circuits")
@@ -354,31 +470,26 @@ def build_circuit_model(
             voltage_kv=p.get("voltage_kv"),
             status=p.get("status"),
             declared_circuits=declared,
-            circuit_count=len(runs),
-            circuit_ids=run_ids,
+            circuit_count=len(through),
+            circuit_ids=through,
             coordinates=p.get("coordinates"),
         ))
-        if declared is not None and declared != len(runs):
+        if declared is not None and len(through) < declared:
             warnings.append(
-                f"{p['structure_id']}: no_of_circuits={declared} but {len(runs)} circuit run(s) "
-                "are attached in the line data."
+                f"{p['structure_id']}: no_of_circuits={declared} but only {len(through)} "
+                "circuit(s) pass through it in the line data."
             )
 
-    # ---- circuits ------------------------------------------------------------------------
-    grouped: Dict[str, List[CircuitSegment]] = defaultdict(list)
-    for s in segments:
-        grouped[s.circuit_id].append(s)
-    ordered_ids = sorted(grouped, key=lambda c: (c.startswith("UNASSIGNED"), c))
-
     return {
-        "segments": segments,
+        "segments": list(base_segments.values()),
         "seg_substation": seg_substation,
         "grouped": {cid: grouped[cid] for cid in ordered_ids},
+        "meta": meta,
         "order": {cid: i for i, cid in enumerate(ordered_ids)},
         "structures": structures,
         "jumpers": jumpers,
         "open_nodes": open_nodes,
-        "roots": sorted(roots),
+        "roots": found["roots"],
         "warnings": warnings,
     }
 
@@ -406,9 +517,7 @@ def summaries_from_model(
                     continue
             kept.append(s)
         if kept:
-            summary = _build_summary(cid, kept, model["open_nodes"], model["order"][cid])
-            summary.source_asset = model["roots"][0] if len(model["roots"]) == 1 else None
-            summaries.append(summary)
+            summaries.append(_build_summary(model["meta"][cid], kept, model["open_nodes"], model["order"][cid]))
     return summaries
 
 
@@ -416,11 +525,16 @@ def circuit_detail(summary: CircuitSummary) -> CircuitDetailResponse:
     """Aggregate specification block shown when a circuit is selected."""
     segs = summary.segments
     spec: Dict[str, Any] = {
-        "voltage_kv": summary.voltage_kv,
+        "source": summary.source_asset,
+        "end": summary.end_asset,
+        "route": " → ".join(summary.path_assets) if summary.path_assets else None,
+        "outgoing_feeders": summary.member_assets,
+        "voltage_levels_kv": summary.voltage_levels_kv,
         "phase": summary.phase,
         "construction_types": summary.construction_types,
         "conductors": summary.conductors,
-        "parallel_circuits": summary.max_parallel_circuits,
+        "parallel_runs": summary.max_parallel_circuits,
+        "circuit_run": summary.circuit_run,
         "section_count": summary.segment_count,
         "total_length_m": summary.total_length_m,
     }
@@ -442,7 +556,7 @@ def structure_response(
     match = next((s for s in model["structures"] if norm_id(s.structure_id) == pid), None)
     if match is None:
         return None
-    wanted = {cid.split("#")[0] for cid in match.circuit_ids}
+    wanted = set(match.circuit_ids)
     return StructureCircuitsResponse(
         structure=match,
         circuits=[c for c in circuits if c.circuit_id in wanted],

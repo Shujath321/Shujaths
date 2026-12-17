@@ -46,18 +46,23 @@ flowchart LR
 - Assets in `air cb`, `Switch` and `load breaker Switch` whose status is `OPEN`, `TRIPPED` or `OFF` are treated as open switches. The search stops there and lists them in `stopped_at_open_switches`. The start asset itself is never treated as a stop.
 
 ### Multi-circuit visualization (how it works)
-The **Multi-Circuit View** tab shows every circuit on poles, towers and underground routes (spec section 3.12). There is no circuit or jumper table, so both are derived from the line and pole layers:
+The **Multi-Circuit View** tab shows every circuit on poles, towers and underground routes (spec section 3.12). A **circuit is a complete path that carries power from one endpoint to another**. There is no circuit or jumper table, so circuits and jumpers are derived by walking the `distribution line` and `pole` layers:
 
-- **Circuit** = feeder plus voltage level, named `<feeder_id>@<kV>kV` (for example `SS01-FDR-11KV-IN@11kV`). A section with no `feeder_id` takes the feeder of its neighbours when they all agree at the same voltage; otherwise it falls under `UNASSIGNED`. A data note in the UI reports how many were inferred.
-- **Parallel runs:** `no_of_circuits` on a section is the number of parallel runs on that route. They are drawn side by side.
-- **Connectivity:** traced from the source node over `from_asset` -> `to_asset`, using the same open-switch rule as the network trace. Each section is `ENERGIZED`, `DE-ENERGIZED`, `OUT OF SERVICE` or `UNVERIFIED`, and a circuit can be `PARTIALLY ENERGIZED`.
-- **Jumpers** at a pole are derived from the sections that meet there: an incoming and an outgoing section form a `THROUGH` jumper, a single section ending at the pole is a `TERMINATION` (with side `INCOMING` or `OUTGOING`).
+- **Endpoints:** a circuit starts at a *source* (a node nothing feeds, `SS01-OHL` in SS1) and ends at an *outgoing group* (a busbar or board that feeds two or more terminating outgoing feeders, such as `SS01-LV01A`) or at a single dead-end node (such as the last pole of a pole line). The group's outgoing feeders are listed on the circuit as its members. A group that also feeds a pole line ends one circuit, and the run continues as further circuits.
+- **Shared infrastructure:** circuits that pass through the same section or pole share it. A section lists every circuit through it, and the map draws them side by side.
+- **Parallel cables:** `no_of_circuits` on a section is the number of parallel cables. Every path through one becomes that many circuits (`run 1`, `run 2`, ...).
+- **Names:** a circuit is `<source> → <end>`, with `via <node>` when two routes share the same endpoints, and `(run n)` for parallel runs. The id is `<source>><end>` with an optional `|p<n>` (route) and `|r<n>` (run), for example `SS01-OHL>SS01-DB09|p2|r1`. Ids are URL-encoded in requests.
+- **Connectivity:** traced from the source node over `from_asset` -> `to_asset`, using the same open-switch rule as the network trace. Each section is `ENERGIZED`, `DE-ENERGIZED`, `OUT OF SERVICE` or `UNVERIFIED`. A circuit is `ENERGIZED` only if all its sections are, otherwise `PARTIALLY ENERGIZED` or the worst state.
+- **Jumpers** at a pole come from each circuit passing through it: a circuit that continues through the pole has a `THROUGH` jumper, one that starts or ends there has a `TERMINATION` (side `INCOMING` or `OUTGOING`).
+- **Asset ids:** ids are normalised when joining, so data typos such as `SSO1-PO7` or `SS01-PO5` still connect to `SS01-P07` / `SS01-P05`. Sections that end up on no source-to-end path are listed under a circuit named `UNASSIGNED`, with a data note.
 - **Pole Elevation View:** the pole panel has an **Open Pole Elevation View** button. The view itself is still a placeholder; the button passes it the pole id and its circuit ids.
+
+For SS1 this gives 7 source-to-end paths, which are 11 circuits once parallel cables are counted, over the 58 line sections (each counted once).
 
 | Endpoint | Returns |
 |---|---|
 | `GET /api/v1/circuits?substation_id=all&infrastructure=all` | all circuits with geometry, specs, status and connectivity, plus the structures. `infrastructure` is `all`, `overhead`, `underground` or `unspecified` |
-| `GET /api/v1/circuits/{circuit_id}` | one circuit with an aggregated `specifications` block |
+| `GET /api/v1/circuits/{circuit_id}` | one circuit with an aggregated `specifications` block (source, end, route, outgoing feeders, voltage levels, conductors and so on) |
 | `GET /api/v1/structures/{structure_id}/circuits` | the circuits and jumpers at one pole or tower |
 
 This needs `DB_SCHEMA=electrical_final`. Map styling: colour = circuit, solid line = overhead, dashed = underground, dotted = unspecified, red dashed = out of service, faded = de-energized. Role-based permissions are not implemented because the backend has no authentication.
@@ -270,7 +275,7 @@ It prints `PASS`/`FAIL` per check and a final `N/N checks passed`. Expected valu
 | `GET /api/v1/substations/SS01/components` | 120 items (`/components/fuse` returns 3) |
 | `POST /api/v1/network/trace` with `{"start_asset_id":"SS01-TR01","direction":"downstream"}` | 15 lines traced, 16 devices energized |
 | `PATCH /api/v1/switches/SS01-NEP-IC1/toggle` | flips `CLOSED`/`OPEN`; while open, a downstream trace stops at it; the test toggles it back |
-| `GET /api/v1/circuits` | 58 sections, 11 structures (`/circuits/<unknown>` and `/structures/<unknown>/circuits` return 404; `?infrastructure=bogus` returns 400) |
+| `GET /api/v1/circuits` | 11 circuits over 58 sections, 11 structures (`/circuits/<unknown>` and `/structures/<unknown>/circuits` return 404; `?infrastructure=bogus` returns 400) |
 
 To test the circuit logic without PostgreSQL, run `python scripts\circuit_offline_test.py` from `backend/`. It runs the real API code against `SS1_final.gpkg`.
 

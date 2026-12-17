@@ -34,8 +34,9 @@ import {
   Emphasis,
   circuitColor,
   connectivityBadgeClass,
+  laneOffset,
   offsetCoords,
-  runOffset,
+  polylineLength,
   segmentStyles,
   structureStyles
 } from '../utils/circuit.utils';
@@ -139,17 +140,18 @@ const SCHEMATIC_ROW_HEIGHT = 40;
                   <div class="flex items-center justify-between gap-2">
                     <span class="flex items-center gap-2 min-w-0">
                       <span class="inline-block w-7 shrink-0" [style.border-top]="swatch(c)"></span>
-                      <span class="text-xs font-bold text-gray-100 truncate">{{ c.circuit_id }}</span>
+                      <span class="text-xs font-bold text-gray-100 truncate" [title]="c.circuit_id">{{ c.name }}</span>
                     </span>
                     <span class="text-[10px] px-1.5 py-0.5 rounded uppercase font-mono font-semibold shrink-0"
                       [ngClass]="badge(c.connectivity_status)">{{ c.connectivity_status }}</span>
                   </div>
                   <div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-gray-400 mt-1">
-                    <span *ngIf="c.voltage_kv !== null && c.voltage_kv !== undefined">{{ c.voltage_kv }} kV</span>
+                    <span *ngIf="c.voltage_levels_kv.length">{{ c.voltage_levels_kv.join(' / ') }} kV</span>
                     <span>{{ c.segment_count }} section{{ c.segment_count === 1 ? '' : 's' }}</span>
                     <span>{{ c.total_length_m | number:'1.0-0' }} m</span>
                     <span>{{ c.infrastructure_types.join(' + ') | lowercase }}</span>
-                    <span *ngIf="c.max_parallel_circuits > 1" class="text-amber-300 font-mono">×{{ c.max_parallel_circuits }} parallel</span>
+                    <span *ngIf="c.member_assets.length" class="text-sky-300">{{ c.member_assets.length }} outgoing feeders</span>
+                    <span *ngIf="c.max_parallel_circuits > 1" class="text-amber-300 font-mono">parallel run {{ c.circuit_run }}</span>
                   </div>
                 </div>
               </div>
@@ -174,7 +176,7 @@ const SCHEMATIC_ROW_HEIGHT = 40;
           <!-- Circuit -->
           <div *ngIf="selectedCircuit && !detailLoading" class="p-4 space-y-3">
             <div class="flex items-center justify-between gap-2">
-              <span class="text-xs font-bold text-gray-100 truncate">{{ selectedCircuit.circuit_id }}</span>
+              <span class="text-xs font-bold text-gray-100 truncate" [title]="selectedCircuit.circuit_id">{{ selectedCircuit.name }}</span>
               <span class="text-[10px] px-1.5 py-0.5 rounded uppercase font-mono font-semibold"
                 [ngClass]="badge(selectedCircuit.connectivity_status)">{{ selectedCircuit.connectivity_status }}</span>
             </div>
@@ -190,8 +192,10 @@ const SCHEMATIC_ROW_HEIGHT = 40;
               </ng-container>
               <span class="text-gray-400">Status</span>
               <span class="text-gray-100">{{ selectedCircuit.status }}</span>
-              <span class="text-gray-400">Source</span>
+              <span class="text-gray-400">From</span>
               <span class="text-gray-100 font-mono">{{ selectedCircuit.source_asset || '—' }}</span>
+              <span class="text-gray-400">To</span>
+              <span class="text-gray-100 font-mono">{{ selectedCircuit.end_asset || '—' }}</span>
             </div>
 
             <div *ngIf="selectedCircuit.supporting_structures.length">
@@ -213,7 +217,7 @@ const SCHEMATIC_ROW_HEIGHT = 40;
                 {{ selectedStructure.structure.structure_type }} {{ selectedStructure.structure.structure_id }}
               </span>
               <span class="text-[10px] text-gray-400 font-mono">
-                {{ selectedStructure.structure.circuit_count }} circuit run(s)
+                {{ selectedStructure.structure.circuit_count }} circuit(s)
               </span>
             </div>
             <div class="text-[11px] text-gray-400">{{ selectedStructure.structure.name }}</div>
@@ -241,7 +245,7 @@ const SCHEMATIC_ROW_HEIGHT = 40;
                 <span class="min-w-0 truncate">
                   <span class="font-mono text-gray-300">{{ j.jumper_id }}</span>
                   <span class="text-gray-500"> · {{ j.kind | lowercase }}</span>
-                  <span class="text-gray-500"> · {{ j.circuit_id }}<span *ngIf="j.circuit_run > 1"> #{{ j.circuit_run }}</span></span>
+                  <span class="text-gray-500" [title]="j.circuit_id"> · {{ circuitName(j.circuit_id) }}</span>
                 </span>
                 <span class="text-[10px] px-1.5 py-0.5 rounded uppercase font-mono shrink-0" [ngClass]="badge(j.status)">{{ j.status }}</span>
               </div>
@@ -280,7 +284,7 @@ const SCHEMATIC_ROW_HEIGHT = 40;
             <div class="flex items-center gap-2"><span class="inline-block w-8 border-t-[3px] border-sky-400 opacity-50"></span>De-energized</div>
             <div class="flex items-center gap-2"><span class="inline-block w-3 h-3 rounded-full bg-indigo-500 border border-white"></span>Pole / tower, 1 circuit</div>
             <div class="flex items-center gap-2"><span class="inline-block w-3 h-3 rounded-full bg-amber-500 border border-white"></span>Pole / tower, 2+ circuits</div>
-            <div class="text-gray-500">Parallel circuits are drawn side by side.</div>
+            <div class="text-gray-500">Circuits sharing a section are drawn side by side.</div>
           </div>
 
           <!-- Hover tooltip -->
@@ -297,12 +301,13 @@ const SCHEMATIC_ROW_HEIGHT = 40;
             <div *ngIf="popupSegment" style="font-size: 11px; color: #334155; line-height: 1.5; min-width: 210px;">
               <div style="font-size: 13px; font-weight: 700; color: #0f172a;">{{ popupSegment.line_id }}</div>
               <div style="color: #475569; margin-bottom: 4px;">{{ popupSegment.name }}</div>
-              <div><b>Circuit:</b> {{ popupSegment.circuit_id }}</div>
+              <div><b>Circuit:</b> {{ circuitName(popupSegment.circuit_id) }}</div>
+              <div><b>Shared by:</b> {{ popupSegment.circuits.length }} circuit(s)</div>
               <div *ngIf="popupSegment.voltage_kv !== null && popupSegment.voltage_kv !== undefined"><b>Voltage:</b> {{ popupSegment.voltage_kv }} kV</div>
               <div *ngIf="popupSegment.phase"><b>Phase:</b> {{ popupSegment.phase }}</div>
               <div *ngIf="popupSegment.construction_type"><b>Construction:</b> {{ popupSegment.construction_type }}</div>
               <div *ngIf="popupSegment.conductor"><b>Conductor:</b> {{ popupSegment.conductor }}</div>
-              <div><b>Parallel circuits:</b> {{ popupSegment.circuit_count }}</div>
+              <div><b>Parallel cables:</b> {{ popupSegment.circuit_count }}</div>
               <div *ngIf="popupSegment.length_m"><b>Length:</b> {{ popupSegment.length_m | number:'1.0-1' }} m</div>
               <div><b>Status:</b> {{ popupSegment.status || 'n/a' }} · <b>{{ popupSegment.connectivity_status }}</b></div>
               <div *ngIf="popupSegment.supporting_structures.length"><b>Structures:</b> {{ popupSegment.supporting_structures.join(', ') }}</div>
@@ -450,7 +455,7 @@ export class MultiCircuitViewComponent implements AfterViewInit, OnDestroy {
       }
       const key = f.get('kind') === 'structure'
         ? 's:' + f.get('structureId')
-        : 'l:' + (f.get('segment') as CircuitSegment).line_id + '#' + f.get('run');
+        : 'l:' + (f.get('segment') as CircuitSegment).line_id + '#' + f.get('circuitId');
       if (key !== this.hoverKey) {
         this.hoverKey = key;
         this.tip = this.buildTip(f);
@@ -476,12 +481,12 @@ export class MultiCircuitViewComponent implements AfterViewInit, OnDestroy {
       const s = f.get('structure') as StructureSummary;
       return {
         title: `${s.structure_type} ${s.structure_id}`,
-        lines: [`${s.circuit_count} circuit run(s)`, ...(s.status ? [`Status: ${s.status}`] : [])],
+        lines: [`${s.circuit_count} circuit(s)`, ...(s.status ? [`Status: ${s.status}`] : [])],
       };
     }
     const seg = f.get('segment') as CircuitSegment;
     return {
-      title: seg.circuit_id,
+      title: this.circuitName(seg.circuit_id),
       lines: [
         `${seg.line_id}${seg.voltage_kv != null ? ' · ' + seg.voltage_kv + ' kV' : ''}`,
         `${seg.infrastructure_type.toLowerCase()} · ${seg.connectivity_status}`,
@@ -513,14 +518,15 @@ export class MultiCircuitViewComponent implements AfterViewInit, OnDestroy {
           continue;
         }
         if (!base) continue;
-        const runs = Math.max(1, seg.circuit_count);
-        for (let run = 1; run <= runs; run++) {
-          const geom = this.offsetGeometry(base, runOffset(run, runs));
-          if (!geom) continue;
-          const feature = new Feature(geom);
-          feature.setProperties({ kind: 'segment', circuitId: circuit.circuit_id, segment: seg, run, color });
-          this.circuitSource.addFeature(feature);
-        }
+        // Circuits that share this section run side by side; the lane is fixed by the full list of
+        // circuits on the section, so hiding one circuit never makes the others jump.
+        const lanes = seg.circuits.length ? seg.circuits : [circuit.circuit_id];
+        const lane = Math.max(0, lanes.indexOf(circuit.circuit_id));
+        const geom = this.offsetGeometry(base, laneOffset(lane, lanes.length, this.geometryLength(base)));
+        if (!geom) continue;
+        const feature = new Feature(geom);
+        feature.setProperties({ kind: 'segment', circuitId: circuit.circuit_id, segment: seg, run: 1, color });
+        this.circuitSource.addFeature(feature);
       }
     }
 
@@ -531,6 +537,12 @@ export class MultiCircuitViewComponent implements AfterViewInit, OnDestroy {
       this.structureSource.addFeature(feature);
     }
     this.applyEmphasis();
+  }
+
+  private geometryLength(g: Geometry): number {
+    if (g instanceof LineString) return polylineLength(g.getCoordinates());
+    if (g instanceof MultiLineString) return g.getCoordinates().reduce((n, part) => n + polylineLength(part), 0);
+    return 0;
   }
 
   private offsetGeometry(base: Geometry, distance: number): Geometry | null {
@@ -721,6 +733,11 @@ export class MultiCircuitViewComponent implements AfterViewInit, OnDestroy {
   // ---------------------------------------------------------------- template helpers
 
   trackCircuit = (_: number, c: CircuitSummary) => c.circuit_id;
+
+  /** Readable circuit name ("SS01-OHL → SS01-LV01A via ..."); the id is only used for lookups. */
+  circuitName(circuitId: string): string {
+    return this.data?.circuits.find(c => c.circuit_id === circuitId)?.name ?? circuitId;
+  }
 
   badge(status: string | undefined): string {
     return connectivityBadgeClass(status);
