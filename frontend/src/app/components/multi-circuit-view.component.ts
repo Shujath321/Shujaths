@@ -12,8 +12,6 @@ import Feature, { FeatureLike } from 'ol/Feature';
 import Overlay from 'ol/Overlay';
 import GeoJSON from 'ol/format/GeoJSON';
 import Point from 'ol/geom/Point';
-import LineString from 'ol/geom/LineString';
-import MultiLineString from 'ol/geom/MultiLineString';
 import { Geometry } from 'ol/geom';
 import { createEmpty, extend, isEmpty } from 'ol/extent';
 import { fromLonLat } from 'ol/proj';
@@ -34,10 +32,7 @@ import {
   Emphasis,
   circuitColor,
   connectivityBadgeClass,
-  laneOffset,
-  offsetCoords,
-  polylineLength,
-  segmentStyles,
+  sectionStyles,
   structureStyles
 } from '../utils/circuit.utils';
 
@@ -45,6 +40,9 @@ const DEFAULT_CENTER: [number, number] = [79.5315, 17.9855]; // NIT Warangal SS0
 const DEFAULT_ZOOM = 17;
 
 interface SpecEntry { label: string; value: string; }
+
+/** A circuit that passes through a drawn line section, with the colour it is shown in. */
+interface SectionCircuit { id: string; color: string; }
 
 /** One row of the pole schematic: a jumper drawn between the incoming and outgoing section. */
 interface SchematicRow {
@@ -284,7 +282,7 @@ const SCHEMATIC_ROW_HEIGHT = 40;
             <div class="flex items-center gap-2"><span class="inline-block w-8 border-t-[3px] border-sky-400 opacity-50"></span>De-energized</div>
             <div class="flex items-center gap-2"><span class="inline-block w-3 h-3 rounded-full bg-indigo-500 border border-white"></span>Pole / tower, 1 circuit</div>
             <div class="flex items-center gap-2"><span class="inline-block w-3 h-3 rounded-full bg-amber-500 border border-white"></span>Pole / tower, 2+ circuits</div>
-            <div class="text-gray-500">Circuits sharing a section are drawn side by side.</div>
+            <div class="text-gray-500">Colour stripes on one line = circuits that share that section.</div>
           </div>
 
           <!-- Hover tooltip -->
@@ -301,8 +299,15 @@ const SCHEMATIC_ROW_HEIGHT = 40;
             <div *ngIf="popupSegment" style="font-size: 11px; color: #334155; line-height: 1.5; min-width: 210px;">
               <div style="font-size: 13px; font-weight: 700; color: #0f172a;">{{ popupSegment.line_id }}</div>
               <div style="color: #475569; margin-bottom: 4px;">{{ popupSegment.name }}</div>
-              <div><b>Circuit:</b> {{ circuitName(popupSegment.circuit_id) }}</div>
-              <div><b>Shared by:</b> {{ popupSegment.circuits.length }} circuit(s)</div>
+              <div *ngIf="popupCircuitIds.length === 1"><b>Circuit:</b> {{ circuitName(popupCircuitIds[0]) }}</div>
+              <div *ngIf="popupCircuitIds.length > 1" style="margin: 2px 0 4px;">
+                <b>{{ popupCircuitIds.length }} circuits share this section.</b> Click one to inspect:
+                <div *ngFor="let cid of popupCircuitIds" style="margin-top: 2px;">
+                  <button (click)="pickCircuit(cid)"
+                    [style.font-weight]="cid === selectedCircuitId ? '700' : '400'"
+                    style="text-align: left; color: #0369a1; text-decoration: underline; cursor: pointer;">{{ circuitName(cid) }}</button>
+                </div>
+              </div>
               <div *ngIf="popupSegment.voltage_kv !== null && popupSegment.voltage_kv !== undefined"><b>Voltage:</b> {{ popupSegment.voltage_kv }} kV</div>
               <div *ngIf="popupSegment.phase"><b>Phase:</b> {{ popupSegment.phase }}</div>
               <div *ngIf="popupSegment.construction_type"><b>Construction:</b> {{ popupSegment.construction_type }}</div>
@@ -346,6 +351,8 @@ export class MultiCircuitViewComponent implements AfterViewInit, OnDestroy {
   detailLoading = false;
   detailError: string | null = null;
   popupSegment: CircuitSegment | null = null;
+  popupCircuitIds: string[] = [];
+  private popupCoordinate: Coordinate | null = null;
   tip: { title: string; lines: string[] } | null = null;
 
   // map
@@ -436,7 +443,7 @@ export class MultiCircuitViewComponent implements AfterViewInit, OnDestroy {
       if (f.get('kind') === 'structure') {
         this.selectStructure(f.get('structureId') as string, false);
       } else {
-        this.selectCircuit(f.get('circuitId') as string, false, f.get('segment') as CircuitSegment, evt.coordinate);
+        this.onSectionClick(f.get('segment') as CircuitSegment, f.get('circuits') as SectionCircuit[], evt.coordinate);
       }
     });
 
@@ -455,7 +462,7 @@ export class MultiCircuitViewComponent implements AfterViewInit, OnDestroy {
       }
       const key = f.get('kind') === 'structure'
         ? 's:' + f.get('structureId')
-        : 'l:' + (f.get('segment') as CircuitSegment).line_id + '#' + f.get('circuitId');
+        : 'l:' + (f.get('segment') as CircuitSegment).line_id;
       if (key !== this.hoverKey) {
         this.hoverKey = key;
         this.tip = this.buildTip(f);
@@ -485,8 +492,9 @@ export class MultiCircuitViewComponent implements AfterViewInit, OnDestroy {
       };
     }
     const seg = f.get('segment') as CircuitSegment;
+    const circuits = f.get('circuits') as SectionCircuit[];
     return {
-      title: this.circuitName(seg.circuit_id),
+      title: circuits.length === 1 ? this.circuitName(circuits[0].id) : `${circuits.length} circuits share this section`,
       lines: [
         `${seg.line_id}${seg.voltage_kv != null ? ' · ' + seg.voltage_kv + ' kV' : ''}`,
         `${seg.infrastructure_type.toLowerCase()} · ${seg.connectivity_status}`,
@@ -502,33 +510,36 @@ export class MultiCircuitViewComponent implements AfterViewInit, OnDestroy {
     this.closePopup();
     if (!this.data) return;
 
-    const geojson = new GeoJSON();
+    // One feature per physical section, drawn once on its real geometry. Circuits that carry the
+    // section are recorded on the feature and shown as colour stripes along that same line.
+    const sections = new Map<string, { seg: CircuitSegment; circuits: SectionCircuit[] }>();
     for (const circuit of this.data.circuits) {
       if (this.hidden.has(circuit.circuit_id)) continue;
       const color = circuitColor(circuit.display_order);
       for (const seg of circuit.segments) {
         if (!seg.geometry) continue;
-        let base: Geometry | null;
-        try {
-          base = geojson.readGeometry(seg.geometry, {
-            dataProjection: 'EPSG:4326',
-            featureProjection: 'EPSG:3857',
-          });
-        } catch {
-          continue;
-        }
-        if (!base) continue;
-        // Circuits that share this section run side by side; the lane is fixed by the full list of
-        // circuits on the section, so hiding one circuit never makes the others jump.
-        const lanes = seg.circuits.length ? seg.circuits : [circuit.circuit_id];
-        const lane = Math.max(0, lanes.indexOf(circuit.circuit_id));
-        const geom = this.offsetGeometry(base, laneOffset(lane, lanes.length, this.geometryLength(base)));
-        if (!geom) continue;
-        const feature = new Feature(geom);
-        feature.setProperties({ kind: 'segment', circuitId: circuit.circuit_id, segment: seg, run: 1, color });
-        this.circuitSource.addFeature(feature);
+        const entry = sections.get(seg.line_id) ?? { seg, circuits: [] };
+        entry.circuits.push({ id: circuit.circuit_id, color });
+        sections.set(seg.line_id, entry);
       }
     }
+
+    const geojson = new GeoJSON();
+    sections.forEach(({ seg, circuits }) => {
+      let geom: Geometry | null;
+      try {
+        geom = geojson.readGeometry(seg.geometry, {
+          dataProjection: 'EPSG:4326',
+          featureProjection: 'EPSG:3857',
+        });
+      } catch {
+        return;
+      }
+      if (!geom) return;
+      const feature = new Feature(geom);
+      feature.setProperties({ kind: 'segment', segment: seg, circuits });
+      this.circuitSource.addFeature(feature);
+    });
 
     for (const s of this.data.structures) {
       if (!s.coordinates || s.coordinates.length !== 2) continue;
@@ -539,29 +550,23 @@ export class MultiCircuitViewComponent implements AfterViewInit, OnDestroy {
     this.applyEmphasis();
   }
 
-  private geometryLength(g: Geometry): number {
-    if (g instanceof LineString) return polylineLength(g.getCoordinates());
-    if (g instanceof MultiLineString) return g.getCoordinates().reduce((n, part) => n + polylineLength(part), 0);
-    return 0;
-  }
-
-  private offsetGeometry(base: Geometry, distance: number): Geometry | null {
-    if (base instanceof LineString) {
-      return new LineString(offsetCoords(base.getCoordinates(), distance));
-    }
-    if (base instanceof MultiLineString) {
-      return new MultiLineString(base.getCoordinates().map(part => offsetCoords(part, distance)));
-    }
-    return null;
-  }
-
   /** Restyle everything: selected circuits stay bold, the rest fade while something is selected. */
   private applyEmphasis() {
     const active = this.emphasisIds.size > 0;
     for (const f of this.circuitSource.getFeatures()) {
-      const id = f.get('circuitId') as string;
-      const emphasis: Emphasis = !active ? 'normal' : this.emphasisIds.has(id) ? 'selected' : 'dimmed';
-      f.setStyle(segmentStyles(f.get('segment') as CircuitSegment, f.get('color') as string, f.get('run') as number, emphasis));
+      const circuits = f.get('circuits') as SectionCircuit[];
+      let colors = circuits.map(c => c.color);
+      let emphasis: Emphasis = 'normal';
+      if (active) {
+        const picked = circuits.filter(c => this.emphasisIds.has(c.id));
+        if (picked.length) {
+          colors = picked.map(c => c.color);
+          emphasis = 'selected';
+        } else {
+          emphasis = 'dimmed';
+        }
+      }
+      f.setStyle(sectionStyles(f.get('segment') as CircuitSegment, colors, emphasis));
     }
     for (const f of this.structureSource.getFeatures()) {
       f.setStyle(structureStyles(f.get('structure') as StructureSummary, f.get('structureId') === this.selectedStructureId));
@@ -582,7 +587,7 @@ export class MultiCircuitViewComponent implements AfterViewInit, OnDestroy {
     if (!this.map) return;
     const extent = createEmpty();
     for (const f of this.circuitSource.getFeatures()) {
-      if (f.get('circuitId') === circuitId) {
+      if ((f.get('circuits') as SectionCircuit[]).some(c => c.id === circuitId)) {
         const g = f.getGeometry();
         if (g) extend(extent, g.getExtent());
       }
@@ -679,7 +684,27 @@ export class MultiCircuitViewComponent implements AfterViewInit, OnDestroy {
     if (rerender) this.applyEmphasis();
   }
 
+  /** A section is one line that may carry several circuits: pick directly, or ask which one. */
+  private onSectionClick(seg: CircuitSegment, circuits: SectionCircuit[], coordinate: Coordinate) {
+    const ids = circuits.map(c => c.id);
+    this.popupCircuitIds = ids;
+    this.popupCoordinate = coordinate;
+    if (ids.length === 1) {
+      this.selectCircuit(ids[0], false, seg, coordinate);
+    } else {
+      this.popupSegment = seg;
+      this.popupOverlay.setPosition(coordinate);
+    }
+  }
+
+  pickCircuit(circuitId: string) {
+    if (this.popupSegment && this.popupCoordinate) {
+      this.selectCircuit(circuitId, false, this.popupSegment, this.popupCoordinate);
+    }
+  }
+
   closePopup() {
+    this.popupCircuitIds = [];
     this.popupSegment = null;
     this.popupOverlay?.setPosition(undefined);
   }
