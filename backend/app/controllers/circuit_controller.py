@@ -105,8 +105,8 @@ def _fetch_lines(db: Session, schema: str) -> List[Dict[str, Any]]:
         lines.append({
             "line_id": str(line_id),
             "name": _clean(_get_val(r, "name", "asset_name")),
-            "from_asset": str(_clean(_get_val(r, "from_asset", "from_junction_id")) or "UNKNOWN"),
-            "to_asset": str(_clean(_get_val(r, "to_asset", "to_junction_id")) or "UNKNOWN"),
+            "from_asset": str(_clean(_get_val(r, "from_asset", "from_junction_id")) or ""),
+            "to_asset": str(_clean(_get_val(r, "to_asset", "to_junction_id")) or ""),
             "voltage_kv": _voltage_kv(_get_val(r, "voltage_kv", "operating_voltage_kv", "nominal_voltage")),
             "phase": _clean(_get_val(r, "phase", "x_phase")),
             "construction_type": _clean(_get_val(r, "construction_type", "x_construc", "line_type")),

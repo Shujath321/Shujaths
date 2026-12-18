@@ -54,6 +54,8 @@ def norm_id(value: Any) -> str:
     and zero-pads pole numbers (SS01-PO5 / SS01-P5 / SS01-P05 -> SS01-P05).
     """
     s = re.sub(r"\s+", "", str(value or "")).upper()
+    if s in {"", "UNKNOWN", "NOTAVAILABLE"}:
+        return ""
     s = re.sub(r"^SSO(\d)", r"SS0\1", s)
     s = _POLE_TAIL.sub(lambda m: f"-P{int(m.group(1)):02d}", s)
     return s
@@ -183,7 +185,7 @@ def _summarise_status(segs: List[CircuitSegment]) -> str:
         return "PARTIALLY IN SERVICE"
     if any(s.status for s in segs):
         return "IN SERVICE"
-    return "UNKNOWN"
+    return "UNVERIFIED"
 
 
 def _summarise_connectivity(segs: List[CircuitSegment]) -> Tuple[str, str]:

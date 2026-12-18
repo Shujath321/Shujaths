@@ -191,9 +191,9 @@ const SCHEMATIC_ROW_HEIGHT = 40;
               <span class="text-gray-400">Status</span>
               <span class="text-gray-100">{{ selectedCircuit.status }}</span>
               <span class="text-gray-400">From</span>
-              <span class="text-gray-100 font-mono">{{ selectedCircuit.source_asset || '—' }}</span>
+              <span class="text-gray-100 font-mono">{{ selectedCircuit.source_asset || 'Not available' }}</span>
               <span class="text-gray-400">To</span>
-              <span class="text-gray-100 font-mono">{{ selectedCircuit.end_asset || '—' }}</span>
+              <span class="text-gray-100 font-mono">{{ selectedCircuit.end_asset || 'Not available' }}</span>
             </div>
 
             <div *ngIf="selectedCircuit.supporting_structures.length">
@@ -218,7 +218,7 @@ const SCHEMATIC_ROW_HEIGHT = 40;
                 {{ selectedStructure.structure.circuit_count }} circuit(s)
               </span>
             </div>
-            <div class="text-[11px] text-gray-400">{{ selectedStructure.structure.name }}</div>
+            <div class="text-[11px] text-gray-400">{{ selectedStructure.structure.name || 'Not available' }}</div>
             <div *ngFor="let w of selectedStructure.warnings" class="text-[11px] text-amber-300">⚠ {{ w }}</div>
 
             <!-- Jumper schematic -->
@@ -298,7 +298,7 @@ const SCHEMATIC_ROW_HEIGHT = 40;
             <button (click)="closePopup()" class="absolute top-1 right-2 text-gray-400 hover:text-gray-700 font-bold text-xs">&times;</button>
             <div *ngIf="popupSegment" style="font-size: 11px; color: #334155; line-height: 1.5; min-width: 210px;">
               <div style="font-size: 13px; font-weight: 700; color: #0f172a;">{{ popupSegment.line_id }}</div>
-              <div style="color: #475569; margin-bottom: 4px;">{{ popupSegment.name }}</div>
+              <div style="color: #475569; margin-bottom: 4px;">{{ popupSegment.name || 'Not available' }}</div>
               <div *ngIf="popupCircuitIds.length === 1"><b>Circuit:</b> {{ circuitName(popupCircuitIds[0]) }}</div>
               <div *ngIf="popupCircuitIds.length > 1" style="margin: 2px 0 4px;">
                 <b>{{ popupCircuitIds.length }} circuits share this section.</b> Click one to inspect:
@@ -308,13 +308,13 @@ const SCHEMATIC_ROW_HEIGHT = 40;
                     style="text-align: left; color: #0369a1; text-decoration: underline; cursor: pointer;">{{ circuitName(cid) }}</button>
                 </div>
               </div>
-              <div *ngIf="popupSegment.voltage_kv !== null && popupSegment.voltage_kv !== undefined"><b>Voltage:</b> {{ popupSegment.voltage_kv }} kV</div>
-              <div *ngIf="popupSegment.phase"><b>Phase:</b> {{ popupSegment.phase }}</div>
-              <div *ngIf="popupSegment.construction_type"><b>Construction:</b> {{ popupSegment.construction_type }}</div>
-              <div *ngIf="popupSegment.conductor"><b>Conductor:</b> {{ popupSegment.conductor }}</div>
+              <div><b>Voltage:</b> {{ popupSegment.voltage_kv !== null && popupSegment.voltage_kv !== undefined ? popupSegment.voltage_kv + ' kV' : 'Not available' }}</div>
+              <div><b>Phase:</b> {{ popupSegment.phase || 'Not available' }}</div>
+              <div><b>Construction:</b> {{ popupSegment.construction_type || 'Not available' }}</div>
+              <div><b>Conductor:</b> {{ popupSegment.conductor || 'Not available' }}</div>
               <div><b>Parallel cables:</b> {{ popupSegment.circuit_count }}</div>
-              <div *ngIf="popupSegment.length_m"><b>Length:</b> {{ popupSegment.length_m | number:'1.0-1' }} m</div>
-              <div><b>Status:</b> {{ popupSegment.status || 'n/a' }} · <b>{{ popupSegment.connectivity_status }}</b></div>
+              <div><b>Length:</b> {{ popupSegment.length_m !== null && popupSegment.length_m !== undefined ? (popupSegment.length_m | number:'1.0-1') + ' m' : 'Not available' }}</div>
+              <div><b>Status:</b> {{ popupSegment.status || 'Not available' }} · <b>{{ popupSegment.connectivity_status }}</b></div>
               <div *ngIf="popupSegment.supporting_structures.length"><b>Structures:</b> {{ popupSegment.supporting_structures.join(', ') }}</div>
             </div>
           </div>
@@ -783,8 +783,8 @@ export class MultiCircuitViewComponent implements AfterViewInit, OnDestroy {
       return s.charAt(0).toUpperCase() + s.slice(1);
     };
     const fmt = (v: any): string => {
-      if (Array.isArray(v)) return v.length ? v.join(', ') : '—';
-      if (v === null || v === undefined || v === '') return '—';
+      if (Array.isArray(v)) return v.length ? v.join(', ') : 'Not available';
+      if (v === null || v === undefined || v === '') return 'Not available';
       return typeof v === 'number' ? String(Math.round(v * 1000) / 1000) : String(v); // keeps 0.433 kV intact
     };
     return Object.entries(spec).map(([k, v]) => ({ label: pretty(k), value: fmt(v) }));

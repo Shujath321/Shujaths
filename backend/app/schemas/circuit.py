@@ -42,7 +42,7 @@ class CircuitSummary(BaseModel):
     max_parallel_circuits: int = 1
     segment_count: int = 0
     total_length_m: float = 0.0
-    status: str = "UNKNOWN"  # worst line status in the circuit
+    status: str = "UNVERIFIED"  # worst line status in the circuit
     connectivity_status: str = "UNVERIFIED"
     connectivity_reason: Optional[str] = None
     source_asset: Optional[str] = None  # endpoint the circuit starts at
